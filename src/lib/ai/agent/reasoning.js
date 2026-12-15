@@ -219,7 +219,7 @@ export async function runReasoning(request) {
       });
     }
 
-    // ── Post-process: enforce real payment URL if payment_request ran ──────────
+    // ── Post-process: enforce real payment URL if payment_request ran, and strip fake # links ──
     const paymentExec = toolCallsExecuted.find(
       t => t.toolName === 'payment_request' && t.ok && t.data?.authorizationUrl,
     );
@@ -228,9 +228,9 @@ export async function runReasoning(request) {
       if (!responseText || responseText.trim() === '') {
         responseText = `Your order is ready! Please click below to complete your payment:\n\n[Pay Now](${realUrl})`;
       } else {
-        // Replace any bracketed Pay Now link that doesn't use the real URL
+        // Replace any bracketed Pay Now / Confirm & Pay link with the real Novac URL
         responseText = responseText.replace(
-          /\[Pay Now\]\([^)]*\)/gi,
+          /\[(?:Pay Now|Confirm\s*(?:&|and)\s*Pay|Proceed to Payment)\]\([^)]*\)/gi,
           `[Pay Now](${realUrl})`,
         );
         // Also replace any bare placeholder URLs that slipped through
@@ -242,6 +242,12 @@ export async function runReasoning(request) {
           responseText += `\n\n[Pay Now](${realUrl})`;
         }
       }
+    } else if (responseText) {
+      // No payment_request succeeded — strip any hallucinated "#" or empty payment/confirm links
+      responseText = responseText.replace(
+        /\[([^\]]+)\]\((?:#|javascript:[^)]*|)\)/gi,
+        '$1',
+      );
     }
 
     return {

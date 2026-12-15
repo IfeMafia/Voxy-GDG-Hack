@@ -143,7 +143,7 @@ export class OrderStateManager {
       },
       lines: formattedLines,
       actions: [
-        { label: 'Confirm & Pay', action: 'confirm_order', orderId: draftOrder.id, primary: true },
+        { label: 'Confirm Order', action: 'confirm_order', orderId: draftOrder.id, primary: true },
         { label: 'Modify Order', action: 'modify_order', orderId: draftOrder.id, primary: false }
       ]
     };

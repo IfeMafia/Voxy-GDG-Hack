@@ -39,6 +39,9 @@ export default function MarkdownContent({ content, className = "" }) {
           ol: ({ children }) => <ol className="list-decimal pl-5 mb-2.5 last:mb-0 space-y-1 text-zinc-300">{children}</ol>,
           li: ({ children }) => <li className="leading-relaxed pl-0.5 break-words">{children}</li>,
           a: ({ href, children }) => {
+            if (!href || href === "#" || href.startsWith("#")) {
+              return <span className="font-medium text-zinc-200">{children}</span>;
+            }
             const isPayment = href && (href.includes("novacpayment") || href.includes("/pay/"));
             if (isPayment) {
               return (
