@@ -90,7 +90,7 @@ export async function PATCH(
   }
 }
 
-// DELETE /api/v1/products/[id] — soft delete (isAvailable = false)
+// DELETE /api/v1/products/[id] — permanently delete product
 export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -117,15 +117,17 @@ export async function DELETE(
       return errorResponse('FORBIDDEN', 'Only business owner can delete products', 403);
     }
 
-    // Soft-delete: products used in past orders must not be hard-deleted
-    const softDeleted = await prisma.product.update({
+    const deleted = await prisma.product.delete({
       where: { id },
-      data: { isAvailable: false },
     });
 
     logRequest({ method: 'DELETE', path: `/api/v1/products/${id}`, status: 200, latencyMs: Date.now() - startTime, userId: auth.businessId });
-    return successResponse(softDeleted);
+    return successResponse(deleted);
   } catch (err: any) {
+    if (err?.code === 'P2003') {
+      logRequest({ method: 'DELETE', path: `/api/v1/products/${id}`, status: 409, latencyMs: Date.now() - startTime, userId: auth.businessId, error: err.message });
+      return errorResponse('CONFLICT', 'Cannot delete product referenced by existing orders until database schema is synced (run npx prisma db push).', 409);
+    }
     logRequest({ method: 'DELETE', path: `/api/v1/products/${id}`, status: 500, latencyMs: Date.now() - startTime, userId: auth.businessId, error: err.message });
     return errorResponse('SERVER_ERROR', 'Internal server error', 500);
   }

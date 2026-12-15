@@ -5,6 +5,8 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import DashboardLayout from "@/components/layout/DashboardLayout";
 import { getProduct, updateProduct, deleteProduct, formatNGN, nairaToKobo } from "@/lib/api/products";
+import { useAuth } from "@/hooks/useAuth";
+import { useInvalidators } from "@/hooks/useBusinessData";
 import {
   ArrowLeft,
   Loader2,
@@ -51,6 +53,8 @@ const TEXTAREA = INPUT + " resize-none";
 export default function EditProductPage() {
   const { id } = useParams();
   const router = useRouter();
+  const { user } = useAuth();
+  const { invalidateProducts } = useInvalidators();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -108,6 +112,7 @@ export default function EditProductPage() {
         tags: form.tags ? form.tags.split(",").map((t) => t.trim()).filter(Boolean) : [],
         isAvailable: form.isAvailable,
       });
+      if (user?.id) invalidateProducts(user.id);
       toast.success("Product updated");
       router.push(`/business/products/${id}`);
     } catch (err) {
@@ -118,14 +123,15 @@ export default function EditProductPage() {
   };
 
   const handleDelete = async () => {
-    if (!confirm(`Remove "${form?.name}"? This cannot be undone.`)) return;
+    if (!confirm(`Delete "${form?.name}" permanently? This cannot be undone.`)) return;
     setDeleting(true);
     try {
       await deleteProduct(id);
-      toast.success("Product removed");
+      if (user?.id) invalidateProducts(user.id);
+      toast.success("Product deleted");
       router.push("/business/products");
     } catch (err) {
-      toast.error(err.message || "Failed to remove product.");
+      toast.error(err.message || "Failed to delete product.");
       setDeleting(false);
     }
   };

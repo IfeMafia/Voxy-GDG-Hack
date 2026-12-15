@@ -27,7 +27,7 @@ export const createProduct = (businessId, body) =>
 export const updateProduct = (productId, body) =>
   api.patch(`/products/${productId}`, body);
 
-/** DELETE /api/v1/products/:id (soft-delete → isAvailable: false) */
+/** DELETE /api/v1/products/:id (permanently deletes product) */
 export const deleteProduct = (productId) => api.del(`/products/${productId}`);
 
 /** GET /api/v1/products/:id */

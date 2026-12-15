@@ -88,12 +88,12 @@ export class BusinessDataGateway {
             { slug: this.businessId }
           ]
         },
-        include: { products: true }
+        include: { products: { where: { isAvailable: true } } }
       });
     } else if (db.business && typeof db.business.findUnique === 'function') {
       raw = await db.business.findUnique({
         where: { id: this.businessId },
-        include: { products: true }
+        include: { products: { where: { isAvailable: true } } }
       });
     } else if (typeof db.query === 'function') {
       const res = await db.query('SELECT * FROM "Business" WHERE id = $1 OR slug = $1', [this.businessId]);
