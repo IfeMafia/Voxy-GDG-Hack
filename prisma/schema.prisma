@@ -134,8 +134,8 @@ model OrderItem {
   id              String   @id @default(uuid())
   orderId         String
   order           Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  productId       String
-  product         Product  @relation(fields: [productId], references: [id])
+  productId       String?
+  product         Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
   quantity        Int
   unitPriceKobo   Int
   createdAt       DateTime @default(now())

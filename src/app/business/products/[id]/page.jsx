@@ -7,6 +7,7 @@ import DashboardLayout from "@/components/layout/DashboardLayout";
 import { getProduct, deleteProduct, formatNGN } from "@/lib/api/products";
 import { listOrders } from "@/lib/api/orders";
 import { useAuth } from "@/hooks/useAuth";
+import { useInvalidators } from "@/hooks/useBusinessData";
 import {
   ArrowLeft,
   Loader2,
@@ -84,6 +85,7 @@ function ProductDetailSkeleton() {
 export default function ProductDetailPage() {
   const { id } = useParams();
   const { user } = useAuth();
+  const { invalidateProducts } = useInvalidators();
   const router = useRouter();
   const [product, setProduct] = useState(null);
   const [recentOrders, setRecentOrders] = useState([]);
@@ -112,10 +114,11 @@ export default function ProductDetailPage() {
     setDeleting(true);
     try {
       await deleteProduct(id);
-      toast.success("Product removed");
+      if (user?.id) invalidateProducts(user.id);
+      toast.success("Product deleted");
       router.push("/business/products");
     } catch (err) {
-      toast.error(err.message || "Failed to remove product.");
+      toast.error(err.message || "Failed to delete product.");
       setDeleting(false);
     }
   };
