@@ -225,21 +225,21 @@ export async function runReasoning(request) {
 
     if (paymentExec && isTrustedCheckoutUrl(paymentExec.data.authorizationUrl)) {
       const realUrl = paymentExec.data.authorizationUrl;
-      // Remove every model-authored markdown link and raw URL before inserting
-      // the single URL returned by the payment tool.
       responseText = String(responseText || '')
-        .replace(/\\[([^\\]]+)\\]\\((?:https?:\\/\\/)[^)]*(?:novac|checkout|cashout|payment)[^)]*\\)/gi, '$1')
-        .replace(/https?:\\/\\/[^\\s)<>]*(?:novac|checkout|cashout|payment)[^\\s)<>]*/gi, '')
-        .replace(/\\bPay Now\\b/gi, '')
+        .replace(/\[(?:Pay Now|Confirm\s*(?:&|and)\s*Pay|Proceed to Payment)\]\([^)]*\)/gi, '')
+        .replace(/\[[^\]]+\]\(https?:\/\/[^)]*(?:novac|checkout|cashout|payment)[^)]*\)/gi, '')
+        .replace(/https?:\/\/[^\s)<>]*(?:novac|checkout|cashout|payment)[^\s)<>]*/gi, '')
+        .replace(/\bPay Now\b/gi, '')
         .trim();
-      responseText = `${responseText ? responseText + '\\n\\n' : 'Your checkout is ready. '}[Pay Now](${realUrl})`;
+      responseText = (responseText ? responseText + '\n\n' : 'Your checkout is ready. ') + '[Pay Now](' + realUrl + ')';
     } else {
-      // No successful server checkout means no payment link or button, regardless
-      // of what the model wrote. Give a deterministic retry instruction instead.
+      // No successful server checkout means no payment link or button,
+      // regardless of what the model wrote. Preserve ordinary non-payment links.
       responseText = String(responseText || '')
-        .replace(/\\[([^\\]]+)\\]\\((?:https?:\\/\\/|javascript:)[^)]*\\)/gi, '$1')
-        .replace(/https?:\\/\\/[^\\s)<>]+/gi, '')
-        .replace(/\\b(?:Pay Now|payment button|checkout button)\\b/gi, '')
+        .replace(/\[(?:Pay Now|Confirm\s*(?:&|and)\s*Pay|Proceed to Payment)\]\([^)]*\)/gi, '')
+        .replace(/\[[^\]]+\]\(https?:\/\/[^)]*(?:novac|checkout|cashout|payment)[^)]*\)/gi, '')
+        .replace(/https?:\/\/[^\s)<>]*(?:novac|checkout|cashout|payment)[^\s)<>]*/gi, '')
+        .replace(/\b(?:Pay Now|payment button|checkout button)\b/gi, '')
         .trim();
       const paymentAttempted = toolCallsExecuted.some(t => t.toolName === 'payment_request');
       if (paymentAttempted) {
