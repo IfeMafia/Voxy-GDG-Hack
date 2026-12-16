@@ -201,7 +201,7 @@ export async function runReasoning(request) {
       const isSuccessfulPayment = execResult.toolName === 'payment_request' && execResult.ok;
       const toolResultContent = isSuccessfulPayment
         ? `[TOOL_RESULT for "payment_request"]: The server created a checkout successfully. Order ID: ${execResult.data?.orderId || 'N/A'}. Payment reference: ${execResult.data?.reference || 'N/A'}. Do not write, invent, quote, format, or reproduce any payment URL or Pay Now markdown. The application will render the verified checkout button separately. Confirm briefly that checkout is ready.${langInstruction}`
-        : `[TOOL_RESULT for "${execResult.toolName}"]: ${toolOutputStr}\\nNow evaluate this result. If payment creation failed, clearly tell the customer the payment link could not be created and ask them to try again. Never invent or display a payment URL or Pay Now button.${langInstruction}`;
+        : `[TOOL_RESULT for "${execResult.toolName}"]: ${toolOutputStr}\nNow evaluate this result. If payment creation failed, clearly tell the customer the payment link could not be created and ask them to try again. Never invent or display a payment URL or Pay Now button.${langInstruction}`;
 
       conversationHistory.push({
         role: 'user',
@@ -242,7 +242,7 @@ export async function runReasoning(request) {
         .replace(/\b(?:Pay Now|payment button|checkout button)\b/gi, '')
         .trim();
       const paymentAttempted = toolCallsExecuted.some(t => t.toolName === 'payment_request');
-      const modelClaimedCheckout = /\\b(?:pay now|payment link|checkout|payment button|server-generated checkout)\\b/i.test(String(lastResult?.text || ''));
+      const modelClaimedCheckout = /\b(?:pay now|payment link|checkout|payment button|server-generated checkout)\b/i.test(String(lastResult?.text || ''));
       if (paymentAttempted || modelClaimedCheckout) {
         responseText = "I couldn't create your payment link just now. Please try again in a moment.";
       }

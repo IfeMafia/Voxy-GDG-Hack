@@ -24,8 +24,8 @@ async function initializeNovacTransaction({ email, amountNaira, reference, callb
     throw new Error('NOVAC_PUBLIC_KEY or NOVAC_PAYMENT_LINK_REFERENCE is not configured.');
   }
 
-  const baseUrl = (process.env.NOVAC_BASE_URL || 'https://api.novacpayment.com').replace(/\\/$/, '');
-  const nameParts = (customerName || 'Voxy Customer').trim().split(/\\s+/);
+  const baseUrl = (process.env.NOVAC_BASE_URL || 'https://api.novacpayment.com').replace(/\/+$/, '');
+  const nameParts = (customerName || 'Voxy Customer').trim().split(/\s+/);
   const firstName = nameParts[0] || 'Voxy';
   const lastName = nameParts.slice(1).join(' ') || 'Customer';
   const endpoint = useDirectInitiate ? '/api/v1/initiate' : '/api/v1/paymentlink/initiate';
