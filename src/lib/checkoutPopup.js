@@ -8,6 +8,13 @@
 export function openPaymentPopup(url) {
   if (typeof window === "undefined" || !url) return null;
 
+  let parsedUrl;
+  try { parsedUrl = new URL(url); } catch { return null; }
+  if (parsedUrl.protocol !== "https:" || parsedUrl.hostname !== "checkout.novacpayment.com") {
+    console.warn("[CheckoutPopup] Blocked untrusted payment URL:", parsedUrl.hostname);
+    return null;
+  }
+
   const width = 520;
   const height = 760;
 
