@@ -36,9 +36,10 @@ export async function runSecurityChecks(input) {
   // 2. SANITIZATION
   let sanitized = sanitizePrompt(input);
   
-  // Mask PII
-  sanitized = sanitized.replace(piiPatterns.email, '[PROTECTED_EMAIL]');
-  sanitized = sanitized.replace(piiPatterns.phone, '[PROTECTED_PHONE]');
+  // Do NOT mask the customer's own email/phone here: this text goes to the
+  // model, which then echoes [PROTECTED_EMAIL] back to the customer in the
+  // order summary. It is their own data and the receipt goes to that email.
+  // PII is still detected/flagged above for observability; redact in logs only.
 
   const wasSanitized = sanitized !== input;
   const isSafe = riskLevel !== 'high' || wasSanitized;

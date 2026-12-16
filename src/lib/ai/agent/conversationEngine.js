@@ -16,6 +16,7 @@ import { createBusinessDataGateway } from './businessData.js';
 import { SalesPlaybook } from './sales/salesPlaybook.js';
 import { ObjectionHandler, ObjectionType } from './sales/objectionHandler.js';
 import { resolveLanguage } from '../../langDetect.js';
+import { paymentTool } from './tools/paymentTool.js';
 
 export class ConversationEngine {
   /**
@@ -439,6 +440,77 @@ export class ConversationEngine {
     // Always grant request_payment for purchasing turns unless verified for current turn
     const permissions = ['read_catalogue', 'draft_order', 'request_payment'];
 
+    // Confirmation state: explicit yes after a summary showing a total,
+    // with delivery address and email already collected.
+    const prevAssistant = [...history].reverse().find((h) => h.role === 'model' && typeof h.content === 'string');
+    const confirmation = (() => {
+      const yes = /^\s*(yes|yeah|yep|confirm(ed)?|proceed|go ahead|pay now|correct|ok(ay)?)\b/i.test(String(message || ''));
+      const summaryShown = Boolean(prevAssistant && /(total|summary|confirm)/i.test(prevAssistant.content) && /\u20a6|NGN/i.test(prevAssistant.content));
+      const ready = Boolean(session?.deliveryLocation && session?.customerEmail);
+      return { confirmed: Boolean(yes && summaryShown && ready), summary: 'Show the order summary and wait for an explicit yes after collecting delivery address and email before requesting payment.' };
+    })();
+
+    // DETERMINISTIC PAYMENT: a confirmed yes must create the order and call
+    // Novac in code, every time. Leaving this to the model meant some yeses
+    // produced a fabricated "order placed" message with no checkout at all.
+    if (confirmation.confirmed) {
+      const summaryText = String(prevAssistant?.content || '');
+      const totalMatch = summaryText.match(/total[^\u20a6\d]*(?:\u20a6|NGN)?\s*([\d,]+(?:\.\d+)?)/i)
+        || [...summaryText.matchAll(/(?:\u20a6|NGN)\s*([\d,]+(?:\.\d+)?)/gi)].pop();
+      const amount = totalMatch ? Number(String(totalMatch[1]).replace(/,/g, '')) : NaN;
+      if (Number.isFinite(amount) && amount > 0) {
+        const payContext = {
+          businessId: this.businessId,
+          customerId: customerId || session?.customerId || null,
+          customerEmail: customerEmail || session?.customerEmail || null,
+          customerName: session?.customerName || null,
+          conversationId,
+          grantedPermissions: permissions,
+          data: dataGateway,
+          deliveryAddress: session?.deliveryLocation || null,
+          confirmation,
+        };
+        let payResult = null;
+        let payError = null;
+        for (let attempt = 1; attempt <= 2 && !payResult; attempt++) {
+          try {
+            payResult = await paymentTool.execute(
+              { amount, customerEmail: payContext.customerEmail, deliveryAddress: payContext.deliveryAddress },
+              payContext,
+            );
+          } catch (err) {
+            payError = err;
+            console.error('[ConversationEngine] Deterministic payment attempt failed', { attempt, error: err?.message });
+          }
+        }
+        const checkoutUrl = payResult?.authorizationUrl || payResult?.paymentLink || null;
+        const trusted = (() => { try { const u = new URL(checkoutUrl); return u.protocol === 'https:' && (u.hostname === 'novacpayment.com' || u.hostname.endsWith('.novacpayment.com')); } catch { return false; } })();
+        const responseText = (payResult && trusted)
+          ? `Thank you for confirming. Your total is \u20a6${amount.toLocaleString()} and your receipt will go to ${payContext.customerEmail} after payment. Tap Pay Now to complete your order.\n\n[Pay Now](${checkoutUrl})`
+          : "I couldn't create your payment link just now. Please reply yes to try again in a moment.";
+        const updatedMessages = [
+          ...history,
+          { role: 'user', content: message, createdAt: new Date().toISOString() },
+          { role: 'model', content: responseText, createdAt: new Date().toISOString() }
+        ];
+        await this.persistMessages(conversationId, updatedMessages);
+        return {
+          ok: true,
+          conversationId,
+          response: responseText,
+          intent: classification.intent,
+          paymentUrl: (payResult && trusted) ? checkoutUrl : null,
+          orderId: (payResult && trusted) ? (payResult.orderId || null) : null,
+          toolCalls: [{ toolName: 'payment_request', ok: Boolean(payResult && trusted), data: payResult || null, error: payError?.message || null }],
+          handoff: { triggered: false },
+          language: resolvedLang,
+          context: session,
+          latencyMs: Date.now() - startTime
+        };
+      }
+      console.warn('[ConversationEngine] Confirmed yes but no total parseable from summary; falling through to model.');
+    }
+
     // Execute agentic reasoning engine with multi-tool execution loop
     const reasoningOutput = await this.reasoningRunner({
       ...reasoningRequest,
@@ -451,16 +523,25 @@ export class ConversationEngine {
         grantedPermissions: permissions,
         data: dataGateway,
         deliveryAddress: session?.deliveryLocation || null,
-        confirmation: (() => {
-          const yes = /^\s*(yes|yeah|yep|confirm(ed)?|proceed|go ahead|pay now|correct|ok(ay)?)\b/i.test(String(message || ''));
-          const prevAssistant = [...history].reverse().find((h) => h.role === 'model' && typeof h.content === 'string');
-          const summaryShown = Boolean(prevAssistant && /(total|summary|confirm)/i.test(prevAssistant.content) && /\u20a6|NGN/i.test(prevAssistant.content));
-          const ready = Boolean(session?.deliveryLocation && session?.customerEmail);
-          return { confirmed: Boolean(yes && summaryShown && ready), summary: 'Show the order summary and wait for an explicit yes after collecting delivery address and email before requesting payment.' };
-        })()
+        confirmation,
       }
     });
-    const responseText = reasoningOutput?.text || "I'll check with our store management and get back to you right away.";
+    let responseText = reasoningOutput?.text || "I'll check with our store management and get back to you right away.";
+    // Customer-facing text shows the customer's real email, never a redaction.
+    if (session?.customerEmail) responseText = responseText.replaceAll('[PROTECTED_EMAIL]', session.customerEmail);
+    responseText = responseText.replaceAll('[PROTECTED_PHONE]', '');
+    // No fake confirmations: without a successful payment tool result or a
+    // verified receipt record, the model may not claim success.
+    const paymentExecEarly = reasoningOutput?.toolCalls?.find(
+      t => t.toolName === 'payment_request' && t.ok && (t.data?.authorizationUrl || t.data?.paymentLink)
+    );
+    const fakeClaim = /order (?:has been |is )?(?:placed|confirmed|successful)|payment (?:received|confirmed|successful)|receipt (?:has been )?sent|order\s*(?:id|number|#)\s*:?\s*#?[A-Za-z0-9]{4,}/i.test(responseText);
+    if (fakeClaim && !paymentExecEarly && !receiptNote) {
+      console.warn('[ConversationEngine] Blocked unverified confirmation claim from model.');
+      responseText = confirmation.confirmed
+        ? "I couldn't create your payment link just now. Please reply yes to try again in a moment."
+        : 'Let me confirm your order details first: please check the summary and reply yes to proceed to payment.';
+    }
 
     // 6. Check if response indicates AI deflection or handoff to team
     const isDeflection = responseText.includes("member of the team") ||
