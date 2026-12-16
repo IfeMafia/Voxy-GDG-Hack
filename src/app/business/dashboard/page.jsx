@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import DashboardLayout from "@/components/layout/DashboardLayout";
 import { useAuth } from "@/hooks/useAuth";
-import { useBusiness, useCustomers, useOrders, useProducts, useHandoffAlerts } from "@/hooks/useBusinessData";
+import { useBusiness, useCustomers, useOrders, useProducts, useHandoffAlerts, useDashboardMetrics } from "@/hooks/useBusinessData";
 
 import { SkeletonCard, SkeletonText } from "@/components/ui/Skeleton";
 import {
@@ -35,12 +35,12 @@ function formatNGN(kobo) {
 }
 
 // ── KPI Strip — compact, desktop-dense ───────────────────────────────────────
-function KpiStrip({ customers, orders, products, ordersLoading, custsLoading, prodsLoading }) {
-  const revenue = (orders || []).reduce((s, o) => s + (o.totalKobo || 0), 0);
-  const paidCount = (orders || []).filter((o) => o.status === "paid").length;
+function KpiStrip({ customers, orders, products, metrics, metricsLoading, ordersLoading, custsLoading, prodsLoading }) {
+  const revenue = Number(metrics?.paidOrderRevenueKobo || 0);
+  const paidCount = Number(metrics?.paidOrders || 0);
 
   const items = [
-    { label: "Revenue", value: ordersLoading ? null : formatNGN(revenue), sub: `${paidCount} paid`, href: "/business/orders", color: "text-[#00D18F]", loading: ordersLoading },
+    { label: "Revenue", value: metricsLoading ? null : formatNGN(revenue), sub: `${paidCount} paid`, href: "/business/orders", color: "text-[#00D18F]", loading: metricsLoading },
     { label: "Orders", value: ordersLoading ? null : (orders || []).length, sub: "total orders", href: "/business/orders", loading: ordersLoading },
     { label: "Customers", value: custsLoading ? null : (customers || []).length, sub: "total customers", href: "/business/customers", loading: custsLoading },
     { label: "Products", value: prodsLoading ? null : (products || []).length, sub: "in catalogue", href: "/business/products", loading: prodsLoading },
@@ -376,6 +376,8 @@ export default function DashboardPage() {
   });
   const { data: customers, isLoading: custsLoading } = useCustomers(user?.id);
   const { data: orders, isLoading: ordersLoading } = useOrders(user?.id, { limit: 10 });
+  const { data: dashboardData, isLoading: metricsLoading } = useDashboardMetrics(user?.id);
+  const dashboardMetrics = dashboardData?.metrics || dashboardData?.data?.metrics || null;
   const { data: products, isLoading: prodsLoading } = useProducts(user?.id, { available: false });
 
   const businessName = business?.name || user?.name || "there";
@@ -450,6 +452,8 @@ export default function DashboardPage() {
           customers={customers}
           orders={orders}
           products={products}
+          metrics={dashboardMetrics}
+          metricsLoading={metricsLoading && !dashboardMetrics}
           ordersLoading={ordersLoading && !orders}
           custsLoading={custsLoading && !customers}
           prodsLoading={prodsLoading && !products}
