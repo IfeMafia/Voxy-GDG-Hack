@@ -15,17 +15,9 @@ export default function MarkdownContent({ content, className = "" }) {
     cleanContent = codeBlockMatch[1].trim();
   }
 
-  // Pre-process raw Novac / checkout URLs into markdown buttons if present as raw text
-  // Only wrap if NOT already part of a markdown link [label](url)
-  cleanContent = cleanContent.replace(
-    /(^|[^\w[(])(https?:\/\/(?:checkout\.novacpayment\.com|www\.app\.novacpayment\.com|app\.novacpayment\.com|api\.novacpayment\.com)[^\s)]+)/gi,
-    '$1[Pay Now]($2)'
-  );
-  // Clean up any double-wrapped markdown buttons like [Pay Now]([Pay Now](url))
-  cleanContent = cleanContent.replace(
-    /\[(?:Pay Now|[\w\s]+)\]\(\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)\)/gi,
-    '[$1]($2)'
-  );
+  // Payment URLs are not auto-converted from model text. The reasoning layer
+  // injects a link only after a successful payment tool call.
+
 
   return (
     <div className={`prose-chat text-inherit text-sm leading-relaxed break-words overflow-x-hidden max-w-full ${className}`}>
@@ -42,7 +34,13 @@ export default function MarkdownContent({ content, className = "" }) {
             if (!href || href === "#" || href.startsWith("#")) {
               return <span className="font-medium text-zinc-200">{children}</span>;
             }
-            const isPayment = href && (href.includes("novacpayment") || href.includes("/pay/"));
+            let parsedHref = null;
+            try { parsedHref = new URL(href); } catch {}
+            const isPaymentLike = /novac|checkout|cashout|payment/i.test(href);
+            const isPayment = parsedHref?.protocol === "https:" && parsedHref.hostname === "checkout.novacpayment.com";
+            if (isPaymentLike && !isPayment) {
+              return <span className="font-medium text-zinc-200">{children}</span>;
+            }
             if (isPayment) {
               return (
                 <a
