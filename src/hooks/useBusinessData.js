@@ -10,7 +10,7 @@
  */
 
 import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
-import { getBusiness, getWalletBalance, getLedgerTransactions } from "@/lib/api/business";
+import { getBusiness, getWalletBalance, getLedgerTransactions, getDashboardMetrics } from "@/lib/api/business";
 import { listCustomers, getCustomer } from "@/lib/api/customers";
 import { listOrders, getOrder } from "@/lib/api/orders";
 import { listProducts } from "@/lib/api/products";
@@ -19,6 +19,7 @@ import { getBusinessConversations } from "@/lib/api/conversations";
 // ── Query key factory ────────────────────────────────────────────────────────
 export const keys = {
   business:  (id)             => ["business", id],
+  dashboard: (id)             => ["dashboard", id],
   handoffs:  (businessId)     => ["handoffs", businessId],
   customers: (businessId)     => ["customers", businessId],
   customer:  (id)             => ["customer", id],
@@ -30,6 +31,19 @@ export const keys = {
 };
 
 // ── Hooks ────────────────────────────────────────────────────────────────────
+
+/** Dashboard aggregates. Refresh frequently so verified payments appear promptly. */
+export function useDashboardMetrics(businessId, options = {}) {
+  return useQuery({
+    queryKey: keys.dashboard(businessId),
+    queryFn: () => getDashboardMetrics(),
+    enabled: !!businessId,
+    staleTime: 0,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
+    ...options,
+  });
+}
 
 /** Business profile. staleTime: 5 min — rarely changes */
 export function useBusiness(businessId, options = {}) {
@@ -212,6 +226,7 @@ export function useInvalidators() {
   const queryClient = useQueryClient();
   return {
     invalidateBusiness:  (id) => queryClient.invalidateQueries({ queryKey: keys.business(id) }),
+    invalidateDashboard: (id) => queryClient.invalidateQueries({ queryKey: keys.dashboard(id) }),
     invalidateCustomers: (id) => queryClient.invalidateQueries({ queryKey: ["customers", id] }),
     invalidateOrders:    (id) => queryClient.invalidateQueries({ queryKey: ["orders", id] }),
     invalidateProducts:  (id) => queryClient.invalidateQueries({ queryKey: ["products", id] }),
