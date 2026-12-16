@@ -242,7 +242,8 @@ export async function runReasoning(request) {
         .replace(/\b(?:Pay Now|payment button|checkout button)\b/gi, '')
         .trim();
       const paymentAttempted = toolCallsExecuted.some(t => t.toolName === 'payment_request');
-      if (paymentAttempted) {
+      const modelClaimedCheckout = /\\b(?:pay now|payment link|checkout|payment button|server-generated checkout)\\b/i.test(String(lastResult?.text || ''));
+      if (paymentAttempted || modelClaimedCheckout) {
         responseText = "I couldn't create your payment link just now. Please try again in a moment.";
       }
     }
