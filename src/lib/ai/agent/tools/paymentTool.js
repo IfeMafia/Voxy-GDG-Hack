@@ -229,14 +229,14 @@ export const paymentTool = {
 
     // ── Step 2: Call Novac only after the local payment record exists ────────
     const bizSlug = business.slug || '';
-    const configuredAppUrl = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\\/$/, '');
-    const isLocalhostUrl = /^https?:\\/\\/(localhost|127\\.0\\.0\\.1)(:\\d+)?$/i.test(configuredAppUrl);
+    const configuredAppUrl = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/$/, '');
+    const isLocalhostUrl = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(configuredAppUrl);
     const vercelHost = process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL;
     const appUrl =
       configuredAppUrl && !(process.env.VERCEL === '1' && isLocalhostUrl)
         ? configuredAppUrl
         : vercelHost
-          ? `https://${vercelHost.replace(/\\/$/, '')}`
+          ? \`https://\${vercelHost.replace(/\/$/, '')}\`
           : configuredAppUrl || 'http://localhost:3000';
     const callbackUrl = `${appUrl}/api/v1/payments/callback?slug=${encodeURIComponent(bizSlug)}&reference=${encodeURIComponent(reference)}`;
 
