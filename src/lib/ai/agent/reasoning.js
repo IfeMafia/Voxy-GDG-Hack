@@ -196,22 +196,12 @@ export async function runReasoning(request) {
         ? ` (CRITICAL: Formulate final response strictly in ${langMatch[1].trim()}. Do NOT switch to standard English after evaluating tool results.)`
         : '';
 
-      // Build tool result message — for payment_request, pin the exact checkout URL so the model cannot substitute its own
-      let toolResultContent;
-      if (execResult.toolName === 'payment_request' && execResult.ok && execResult.data?.authorizationUrl) {
-        const checkoutUrl = execResult.data.authorizationUrl;
-        toolResultContent =
-          `[TOOL_RESULT for "payment_request"]: Payment initialized successfully.\n` +
-          `CHECKOUT URL (use this EXACT URL, do not modify or replace it): ${checkoutUrl}\n` +
-          `Reference: ${execResult.data.reference || 'N/A'}\n` +
-          `CRITICAL: Present the Pay Now button using ONLY this URL: [Pay Now](${checkoutUrl})\n` +
-          `Do NOT write any other URL. Do NOT fabricate or modify the checkout URL under any circumstances.\n` +
-          `Now write the final customer-facing response confirming the order and presenting the Pay Now button.${langInstruction}`;
-      } else {
-        toolResultContent =
-          `[TOOL_RESULT for "${execResult.toolName}"]: ${toolOutputStr}\n` +
-          `Now evaluate this result and provide the next step or final response to the customer.${langInstruction}`;
-      }
+      // Never ask the model to compose or reproduce a payment URL.
+      // Checkout links are rendered only from a successful, validated server tool result.
+      const isSuccessfulPayment = execResult.toolName === 'payment_request' && execResult.ok;
+      const toolResultContent = isSuccessfulPayment
+        ? `[TOOL_RESULT for "payment_request"]: The server created a checkout successfully. Order ID: ${execResult.data?.orderId || 'N/A'}. Payment reference: ${execResult.data?.reference || 'N/A'}. Do not write, invent, quote, format, or reproduce any payment URL or Pay Now markdown. The application will render the verified checkout button separately. Confirm briefly that checkout is ready.${langInstruction}`
+        : `[TOOL_RESULT for "${execResult.toolName}"]: ${toolOutputStr}\\nNow evaluate this result. If payment creation failed, clearly tell the customer the payment link could not be created and ask them to try again. Never invent or display a payment URL or Pay Now button.${langInstruction}`;
 
       conversationHistory.push({
         role: 'user',
@@ -219,35 +209,42 @@ export async function runReasoning(request) {
       });
     }
 
-    // ── Post-process: enforce real payment URL if payment_request ran, and strip fake # links ──
+    // Payment links are never trusted from model text. A button is emitted only
+    // when payment_request succeeded and returned the exact allowlisted Novac URL.
     const paymentExec = toolCallsExecuted.find(
       t => t.toolName === 'payment_request' && t.ok && t.data?.authorizationUrl,
     );
-    if (paymentExec) {
-      const realUrl = paymentExec.data.authorizationUrl;
-      if (!responseText || responseText.trim() === '') {
-        responseText = `Your order is ready! Please click below to complete your payment:\n\n[Pay Now](${realUrl})`;
-      } else {
-        // Replace any bracketed Pay Now / Confirm & Pay link with the real Novac URL
-        responseText = responseText.replace(
-          /\[(?:Pay Now|Confirm\s*(?:&|and)\s*Pay|Proceed to Payment)\]\([^)]*\)/gi,
-          `[Pay Now](${realUrl})`,
-        );
-        // Also replace any bare placeholder URLs that slipped through
-        responseText = responseText.replace(
-          /https?:\/\/(?:checkout\.novacpayment\.com|www\.app\.novacpayment\.com|app\.novacpayment\.com)\/pay\/(?![\w-]{10,})[^)\s]*/gi,
-          realUrl,
-        );
-        if (!responseText.includes(realUrl)) {
-          responseText += `\n\n[Pay Now](${realUrl})`;
-        }
+    const isTrustedCheckoutUrl = (value) => {
+      try {
+        const url = new URL(value);
+        return url.protocol === 'https:' && url.hostname === 'checkout.novacpayment.com';
+      } catch {
+        return false;
       }
-    } else if (responseText) {
-      // No payment_request succeeded — strip any hallucinated "#" or empty payment/confirm links
-      responseText = responseText.replace(
-        /\[([^\]]+)\]\((?:#|javascript:[^)]*|)\)/gi,
-        '$1',
-      );
+    };
+
+    if (paymentExec && isTrustedCheckoutUrl(paymentExec.data.authorizationUrl)) {
+      const realUrl = paymentExec.data.authorizationUrl;
+      // Remove every model-authored markdown link and raw URL before inserting
+      // the single URL returned by the payment tool.
+      responseText = String(responseText || '')
+        .replace(/\\[([^\\]]+)\\]\\((?:https?:\\/\\/|javascript:)[^)]*\\)/gi, '$1')
+        .replace(/https?:\\/\\/[^\\s)<>]+/gi, '')
+        .replace(/\\bPay Now\\b/gi, '')
+        .trim();
+      responseText = `${responseText ? responseText + '\\n\\n' : 'Your checkout is ready. '}[Pay Now](${realUrl})`;
+    } else {
+      // No successful server checkout means no payment link or button, regardless
+      // of what the model wrote. Give a deterministic retry instruction instead.
+      responseText = String(responseText || '')
+        .replace(/\\[([^\\]]+)\\]\\((?:https?:\\/\\/|javascript:)[^)]*\\)/gi, '$1')
+        .replace(/https?:\\/\\/[^\\s)<>]+/gi, '')
+        .replace(/\\b(?:Pay Now|payment button|checkout button)\\b/gi, '')
+        .trim();
+      const paymentAttempted = toolCallsExecuted.some(t => t.toolName === 'payment_request');
+      if (paymentAttempted) {
+        responseText = "I couldn't create your payment link just now. Please try again in a moment.";
+      }
     }
 
     return {
