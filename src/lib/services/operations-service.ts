@@ -81,10 +81,11 @@ export class OperationsService {
    * Fetches aggregated dashboard metrics for the business dashboard.
    */
   static async getDashboardOverview(businessId: string) {
-    const [balanceInfo, ordersCount, paidOrdersCount, recentOrders, recentPayments, recentLedger, agentActivities, alerts] = await Promise.all([
+    const [balanceInfo, ordersCount, paidOrdersCount, paidOrderRevenue, recentOrders, recentPayments, recentLedger, agentActivities, alerts] = await Promise.all([
       WalletService.getBalanceInfo(businessId),
       prisma.order.count({ where: { businessId } }),
       prisma.order.count({ where: { businessId, status: 'paid' } }),
+      prisma.order.aggregate({ where: { businessId, status: 'paid' }, _sum: { totalKobo: true } }),
       prisma.order.findMany({
         where: { businessId },
         orderBy: { createdAt: 'desc' },
@@ -125,6 +126,7 @@ export class OperationsService {
       metrics: {
         totalOrders: ordersCount,
         paidOrders: paidOrdersCount,
+        paidOrderRevenueKobo: paidOrderRevenue._sum.totalKobo || 0,
         availableBalanceKobo: balanceInfo.availableBalanceKobo,
         pendingBalanceKobo: balanceInfo.pendingBalanceKobo,
         totalReceivedKobo: balanceInfo.totalReceivedKobo,
