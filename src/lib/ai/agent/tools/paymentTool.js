@@ -236,7 +236,7 @@ export const paymentTool = {
       configuredAppUrl && !(process.env.VERCEL === '1' && isLocalhostUrl)
         ? configuredAppUrl
         : vercelHost
-          ? \`https://\${vercelHost.replace(/\/$/, '')}\`
+          ? `https://${vercelHost.replace(/\/$/, '')}`
           : configuredAppUrl || 'http://localhost:3000';
     const callbackUrl = `${appUrl}/api/v1/payments/callback?slug=${encodeURIComponent(bizSlug)}&reference=${encodeURIComponent(reference)}`;
 
