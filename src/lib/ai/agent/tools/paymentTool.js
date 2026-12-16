@@ -111,170 +111,151 @@ export const paymentTool = {
       );
     }
 
-    const businessId    = context?.businessId || 'biz_test';
-    const customerEmail = args?.customerEmail || context?.customerEmail || 'customer@voxy.app';
-    const amountNaira   = Number(args?.amount) || 0;
+    const businessId = context?.businessId;
+    const customerEmail = args?.customerEmail || context?.customerEmail;
+    const amountNaira = Number(args?.amount);
 
-    if (amountNaira <= 0) {
+    if (!businessId) {
+      throw new Error('Cannot request payment without a verified business context.');
+    }
+    if (!customerEmail) {
+      throw new Error('Customer email is required to create a payment record.');
+    }
+    if (!Number.isFinite(amountNaira) || amountNaira <= 0) {
       throw new Error('Payment amount must be greater than ₦0.');
     }
 
     const amountKobo = Math.round(amountNaira * 100);
-    const reference  = generateReference();
+    const reference = generateReference();
 
-    let prisma = null;
-    try {
-      const pMod = await import('@/lib/prisma');
-      prisma = pMod.prisma;
-    } catch { /* no prisma — continue without DB */ }
+    // Persist the local payment before creating a provider checkout. If this
+    // fails, do not send the customer to Novac with an untrackable reference.
+    const pMod = await import('@/lib/prisma');
+    const prisma = pMod.prisma;
+    if (!prisma?.payment?.create) {
+      throw new Error('Payment storage is unavailable. No checkout was created.');
+    }
 
-    let validBusinessId = context?.businessId;
-    let orderId = args?.orderId || null;
+    const business = await prisma.business.findUnique({ where: { id: businessId } });
+    if (!business) {
+      throw new Error('The business associated with this conversation could not be found.');
+    }
+
     let customerId = context?.customerId || null;
+    if (customerId) {
+      const customer = await prisma.customer.findFirst({
+        where: { id: customerId, businessId },
+      });
+      if (!customer) customerId = null;
+    }
 
-    if (prisma) {
-      try {
-        // Resolve valid businessId
-        if (validBusinessId) {
-          const biz = await prisma.business.findUnique({ where: { id: validBusinessId } }).catch(() => null);
-          if (!biz) {
-            const firstBiz = await prisma.business.findFirst().catch(() => null);
-            if (firstBiz) validBusinessId = firstBiz.id;
-          }
-        } else {
-          const firstBiz = await prisma.business.findFirst().catch(() => null);
-          if (firstBiz) validBusinessId = firstBiz.id;
-        }
-
-        if (validBusinessId) {
-          // Resolve customerId
-          if (customerId) {
-            const cust = await prisma.customer.findUnique({ where: { id: customerId } }).catch(() => null);
-            if (!cust) customerId = null;
-          }
-
-          if (!customerId) {
-            const existing = await prisma.customer.findFirst({
-              where: { businessId: validBusinessId, email: customerEmail },
-            }).catch(() => null);
-
-            if (existing) {
-              customerId = existing.id;
-            } else {
-              const created = await prisma.customer.create({
-                data: {
-                  businessId: validBusinessId,
-                  name: context?.customerName || 'Customer',
-                  email: customerEmail,
-                  channel: 'web_chat',
-                },
-              }).catch(() => null);
-              if (created) customerId = created.id;
-            }
-          }
-
-          // Validate provided orderId
-          if (orderId) {
-            const found = await prisma.order.findUnique({ where: { id: orderId } }).catch(() => null);
-            if (!found) orderId = null;
-          }
-
-          // Find latest draft order
-          if (!orderId && customerId) {
-            const latest = await prisma.order.findFirst({
-              where: { businessId: validBusinessId, customerId, status: { in: ['draft', 'pending'] } },
-              orderBy: { createdAt: 'desc' },
-            }).catch(() => null);
-            if (latest) orderId = latest.id;
-          }
-
-          // Create order if none found
-          if (!orderId && customerId) {
-            const rawItems = args?.items?.length ? args.items : (context?.draftOrder?.lines || []);
-            const itemsToCreate = rawItems.map(it => ({
-              productId:     it.productId || null,
-              quantity:      it.quantity || 1,
-              unitPriceKobo: Math.round((it.unitPrice || it.price || 0) * 100),
-            })).filter(it => it.productId);
-
-            const newOrder = await prisma.order.create({
-              data: {
-                businessId: validBusinessId,
-                customerId,
-                status:    'draft',
-                totalKobo: amountKobo,
-                currency:  'NGN',
-                idempotencyKey: reference,
-                ...(itemsToCreate.length > 0 ? { items: { create: itemsToCreate } } : {}),
-              },
-            }).catch((err) => {
-              console.error('[PaymentTool] Order DB creation error:', err?.message);
-              return null;
-            });
-
-            if (newOrder) orderId = newOrder.id;
-          }
-
-          // Create local Payment record (PENDING)
-          if (orderId && prisma.payment?.create) {
-            await prisma.payment.create({
-              data: {
-                businessId: validBusinessId,
-                purpose:    'ORDER',
-                ownerId:    validBusinessId,
-                orderId,
-                customerId,
-                provider:   'novac',
-                reference,
-                amountKobo,
-                currency:   'NGN',
-                status:     'PENDING',
-                metadata:   { customerEmail },
-              },
-            }).catch((err) => {
-              console.error('[PaymentTool] Payment DB creation error:', err?.message);
-            });
-          }
-        }
-      } catch (dbErr) {
-        console.warn('[PaymentTool] DB step warning:', dbErr?.message);
+    if (!customerId) {
+      const existingCustomer = await prisma.customer.findFirst({
+        where: { businessId, email: customerEmail },
+      });
+      if (existingCustomer) {
+        customerId = existingCustomer.id;
+      } else {
+        const createdCustomer = await prisma.customer.create({
+          data: {
+            businessId,
+            name: context?.customerName || 'Customer',
+            email: customerEmail,
+            channel: 'web_chat',
+          },
+        });
+        customerId = createdCustomer.id;
       }
     }
 
-    // ── Step 2: Call Novac API directly ───────────────────────────────────────
-    let bizSlug = '';
-    if (prisma?.business?.findUnique && businessId) {
-      const biz = await prisma.business.findUnique({ where: { id: businessId } }).catch(() => null);
-      if (biz?.slug) bizSlug = biz.slug;
+    let orderId = args?.orderId || null;
+    if (orderId) {
+      const order = await prisma.order.findUnique({ where: { id: orderId } });
+      if (!order || order.businessId !== businessId || order.customerId !== customerId) {
+        throw new Error('The selected order could not be verified for this customer and business.');
+      }
+      if (['paid', 'cancelled'].includes(String(order.status).toLowerCase())) {
+        throw new Error('This order is no longer payable.');
+      }
+    } else {
+      const latestOrder = await prisma.order.findFirst({
+        where: {
+          businessId,
+          customerId,
+          status: { in: ['draft', 'pending', 'confirmed'] },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (latestOrder) orderId = latestOrder.id;
     }
 
-    const configuredAppUrl = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/$/, '');
-    const isLocalhostUrl = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(configuredAppUrl);
+    if (!orderId) {
+      const rawItems = args?.items?.length ? args.items : (context?.draftOrder?.lines || []);
+      const itemsToCreate = rawItems.map((item) => ({
+        productId: item.productId || null,
+        quantity: Math.max(1, Number(item.quantity) || 1),
+        unitPriceKobo: Math.round((Number(item.unitPrice ?? item.price) || 0) * 100),
+      })).filter((item) => item.productId);
+
+      const newOrder = await prisma.order.create({
+        data: {
+          businessId,
+          customerId,
+          status: 'draft',
+          totalKobo: amountKobo,
+          currency: 'NGN',
+          idempotencyKey: reference,
+          ...(itemsToCreate.length > 0 ? { items: { create: itemsToCreate } } : {}),
+        },
+      });
+      orderId = newOrder.id;
+    }
+
+    await prisma.payment.create({
+      data: {
+        businessId,
+        purpose: 'ORDER',
+        ownerId: businessId,
+        orderId,
+        customerId,
+        provider: 'novac',
+        reference,
+        amountKobo,
+        currency: 'NGN',
+        status: 'PENDING',
+        metadata: { customerEmail },
+      },
+    });
+
+    // ── Step 2: Call Novac only after the local payment record exists ────────
+    const bizSlug = business.slug || '';
+    const configuredAppUrl = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\\/$/, '');
+    const isLocalhostUrl = /^https?:\\/\\/(localhost|127\\.0\\.0\\.1)(:\\d+)?$/i.test(configuredAppUrl);
     const vercelHost = process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL;
     const appUrl =
       configuredAppUrl && !(process.env.VERCEL === '1' && isLocalhostUrl)
         ? configuredAppUrl
         : vercelHost
-          ? `https://${vercelHost.replace(/\/$/, '')}`
+          ? `https://${vercelHost.replace(/\\/$/, '')}`
           : configuredAppUrl || 'http://localhost:3000';
-    const callbackUrl = bizSlug
-      ? `${appUrl}/api/v1/payments/callback?slug=${encodeURIComponent(bizSlug)}&reference=${encodeURIComponent(reference)}`
-      : `${appUrl}/api/v1/payments/callback?reference=${encodeURIComponent(reference)}`;
+    const callbackUrl = `${appUrl}/api/v1/payments/callback?slug=${encodeURIComponent(bizSlug)}&reference=${encodeURIComponent(reference)}`;
 
     const novacResult = await initializeNovacTransaction({
-      email:        customerEmail,
+      email: customerEmail,
       amountNaira,
       reference,
       callbackUrl,
       customerName: context?.customerName || 'Customer',
-      metadata:     { orderId, businessId, customerEmail },
+      metadata: { orderId, businessId, customerEmail },
     });
 
-    if (prisma?.payment?.update && novacResult.reference) {
+    if (prisma?.payment?.update && novacResult.reference && novacResult.reference !== reference) {
       await prisma.payment.update({
         where: { reference },
         data: { providerReference: novacResult.reference },
-      }).catch(() => {});
+      }).catch((err) => {
+        console.error('[PaymentTool] Could not save Novac provider reference:', err?.message);
+      });
     }
 
     const checkoutUrl = novacResult.paymentRedirectUrl;
