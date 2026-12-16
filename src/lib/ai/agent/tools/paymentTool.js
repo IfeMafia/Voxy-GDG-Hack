@@ -16,12 +16,7 @@ async function initializeNovacTransaction({ email, amountNaira, reference, callb
     secretKey.startsWith('mock_');
 
   if (isMock) {
-    const mockUrl = `https://www.app.novacpayment.com/pay/mock?reference=${encodeURIComponent(reference)}&amount=${amountNaira}`;
-    return {
-      authorizationUrl: mockUrl,
-      paymentRedirectUrl: mockUrl,
-      reference,
-    };
+    throw new Error('Novac checkout is unavailable because mock mode is enabled. No payment link was created.');
   }
 
   const useDirectInitiate = Boolean(publicKey);
@@ -29,56 +24,87 @@ async function initializeNovacTransaction({ email, amountNaira, reference, callb
     throw new Error('NOVAC_PUBLIC_KEY or NOVAC_PAYMENT_LINK_REFERENCE is not configured.');
   }
 
-  const baseUrl = (process.env.NOVAC_BASE_URL || 'https://api.novacpayment.com').replace(/\/$/, '');
-  const nameParts = (customerName || 'Voxy Customer').trim().split(/\s+/);
+  const baseUrl = (process.env.NOVAC_BASE_URL || 'https://api.novacpayment.com').replace(/\\/$/, '');
+  const nameParts = (customerName || 'Voxy Customer').trim().split(/\\s+/);
   const firstName = nameParts[0] || 'Voxy';
   const lastName = nameParts.slice(1).join(' ') || 'Customer';
-
   const endpoint = useDirectInitiate ? '/api/v1/initiate' : '/api/v1/paymentlink/initiate';
   const authKey = useDirectInitiate ? publicKey : secretKey;
-
-  const res = await fetch(`${baseUrl}${endpoint}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${authKey}`,
+  const payload = {
+    ...(useDirectInitiate ? { transactionReference: reference } : { paymentLinkReference, reference }),
+    amount: amountNaira,
+    currency: 'NGN',
+    redirectUrl: callbackUrl,
+    metaData: JSON.stringify({ ...(metadata || {}), voxyReference: reference }),
+    checkoutCustomerData: {
+      email: email || 'customer@voxy.app',
+      firstName,
+      lastName,
+      phoneNumber: metadata?.phoneNumber || '08000000000',
     },
-    body: JSON.stringify({
-      ...(useDirectInitiate ? { transactionReference: reference } : { paymentLinkReference, reference }),
-      amount: amountNaira,
-      currency: 'NGN',
-      redirectUrl: callbackUrl,
-      metaData: JSON.stringify({ ...(metadata || {}), voxyReference: reference }),
-      checkoutCustomerData: {
-        email: email || 'customer@voxy.app',
-        firstName,
-        lastName,
-        phoneNumber: metadata?.phoneNumber || '08000000000',
-      },
-      checkoutCustomizationData: {
-        paymentDescription: `Voxy order payment (${reference})`,
-      },
-    }),
-    signal: AbortSignal.timeout(20000),
-  });
-
-  const data = await res.json().catch(() => ({}));
-
-  if (!res.ok || data?.status === false) {
-    throw new Error(data?.message || `Novac API error (HTTP ${res.status})`);
-  }
-
-  const resData = data?.data || data;
-  const redirectUrl = resData?.paymentRedirectUrl || resData?.redirectUrl || resData?.checkoutUrl;
-  if (!redirectUrl) {
-    throw new Error(data?.message || 'Novac did not return a paymentRedirectUrl');
-  }
-
-  return {
-    authorizationUrl: redirectUrl,
-    paymentRedirectUrl: redirectUrl,
-    reference: resData?.transactionReference || resData?.reference || reference,
+    checkoutCustomizationData: {
+      paymentDescription: `Voxy order payment (${reference})`,
+    },
   };
+
+  let lastError;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    let response;
+    let responseBody = '';
+    try {
+      response = await fetch(`${baseUrl}${endpoint}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authKey}`,
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(20000),
+      });
+      responseBody = await response.text();
+      let data = {};
+      try { data = responseBody ? JSON.parse(responseBody) : {}; } catch {}
+      if (!response.ok || data?.status === false) {
+        const safeBody = responseBody.slice(0, 1500);
+        console.error('[PaymentTool] Novac initiate failed', {
+          attempt, status: response.status, body: safeBody,
+        });
+        throw new Error(data?.message || `Novac API error (HTTP ${response.status})`);
+      }
+
+      const resData = data?.data || data;
+      const redirectUrl = resData?.paymentRedirectUrl || resData?.redirectUrl || resData?.checkoutUrl;
+      if (!redirectUrl) {
+        console.error('[PaymentTool] Novac response missing checkout URL', {
+          attempt, status: response.status, body: responseBody.slice(0, 1500),
+        });
+        throw new Error('Novac did not return a paymentRedirectUrl');
+      }
+
+      let parsedUrl;
+      try { parsedUrl = new URL(redirectUrl); } catch {
+        throw new Error('Novac returned an invalid checkout URL.');
+      }
+      if (parsedUrl.protocol !== 'https:' || parsedUrl.hostname !== 'checkout.novacpayment.com') {
+        console.error('[PaymentTool] Rejected Novac checkout URL with unexpected host', {
+          attempt, host: parsedUrl.hostname,
+        });
+        throw new Error('Novac returned an untrusted checkout URL. No payment link was issued.');
+      }
+
+      return {
+        authorizationUrl: parsedUrl.toString(),
+        paymentRedirectUrl: parsedUrl.toString(),
+        reference: resData?.transactionReference || resData?.reference || reference,
+      };
+    } catch (err) {
+      lastError = err;
+      if (attempt === 2) break;
+      console.warn('[PaymentTool] Retrying Novac initiation once after failure:', err?.message);
+    }
+  }
+
+  throw new Error(`Payment link couldn't be created. Please try again. (${lastError?.message || 'Novac unavailable'})`);
 }
 
 /** Generate a unique payment reference */
@@ -93,7 +119,7 @@ export const paymentTool = {
   name: ToolName.PAYMENT_REQUEST,
   description:
     'Request payment for an order the customer has explicitly confirmed. ' +
-    'Initializes a Novac hosted checkout and returns the paymentRedirectUrl (authorizationUrl) to present to the customer. Never declare an order paid.',
+    'Initializes a Novac hosted checkout and returns a server-generated checkout URL. The customer-facing UI must use only this tool result. Never invent or declare a payment link or declare an order paid.',
   permission: ToolPermission.REQUEST_PAYMENT,
   parameters: [
     { name: 'orderId',       type: 'string', required: false, description: 'Draft order ID if already created.' },
@@ -259,7 +285,7 @@ export const paymentTool = {
     }
 
     const checkoutUrl = novacResult.paymentRedirectUrl;
-    console.log(`✅ [PaymentTool] Novac URL: ${checkoutUrl}`);
+    console.log('[PaymentTool] Novac checkout initialized', { reference: novacResult.reference, host: new URL(checkoutUrl).hostname });
 
     return {
       orderId,
