@@ -228,8 +228,8 @@ export async function runReasoning(request) {
       // Remove every model-authored markdown link and raw URL before inserting
       // the single URL returned by the payment tool.
       responseText = String(responseText || '')
-        .replace(/\\[([^\\]]+)\\]\\((?:https?:\\/\\/|javascript:)[^)]*\\)/gi, '$1')
-        .replace(/https?:\\/\\/[^\\s)<>]+/gi, '')
+        .replace(/\\[([^\\]]+)\\]\\((?:https?:\\/\\/)[^)]*(?:novac|checkout|cashout|payment)[^)]*\\)/gi, '$1')
+        .replace(/https?:\\/\\/[^\\s)<>]*(?:novac|checkout|cashout|payment)[^\\s)<>]*/gi, '')
         .replace(/\\bPay Now\\b/gi, '')
         .trim();
       responseText = `${responseText ? responseText + '\\n\\n' : 'Your checkout is ready. '}[Pay Now](${realUrl})`;
