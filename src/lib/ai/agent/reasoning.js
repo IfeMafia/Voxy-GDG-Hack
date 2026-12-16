@@ -141,6 +141,7 @@ export async function runReasoning(request) {
     confirmation: req.context?.confirmation || req.confirmation || null,
     customerId: req.context?.customerId || req.customerId || null,
     customerEmail: req.context?.customerEmail || req.customerEmail || null,
+    deliveryAddress: req.context?.deliveryAddress || req.deliveryAddress || null,
     conversationId: req.context?.conversationId || req.conversationId || null,
   };
 
@@ -217,7 +218,7 @@ export async function runReasoning(request) {
     const isTrustedCheckoutUrl = (value) => {
       try {
         const url = new URL(value);
-        return url.protocol === 'https:' && url.hostname === 'checkout.novacpayment.com';
+        return url.protocol === 'https:' && (url.hostname === 'novacpayment.com' || url.hostname.endsWith('.novacpayment.com'));
       } catch {
         return false;
       }
@@ -243,7 +244,8 @@ export async function runReasoning(request) {
         .trim();
       const paymentAttempted = toolCallsExecuted.some(t => t.toolName === 'payment_request');
       const modelClaimedCheckout = /\b(?:pay now|payment link|checkout|payment button|server-generated checkout)\b/i.test(String(lastResult?.text || ''));
-      if (paymentAttempted || modelClaimedCheckout) {
+      const gateBlocked = toolCallsExecuted.some(t => t.toolName === 'payment_request' && !t.ok && /required before payment|explicitly confirmed|must be explicitly/i.test(t.error || ''));
+      if ((paymentAttempted || modelClaimedCheckout) && !gateBlocked) {
         responseText = "I couldn't create your payment link just now. Please try again in a moment.";
       }
     }

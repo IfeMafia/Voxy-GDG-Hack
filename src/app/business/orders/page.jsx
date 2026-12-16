@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react";
 import DashboardLayout from "@/components/layout/DashboardLayout";
 import { useAuth } from "@/hooks/useAuth";
-import { useOrders, useInvalidators } from "@/hooks/useBusinessData";
+import { useOrders, useInvalidators, useDashboardMetrics } from "@/hooks/useBusinessData";
 import { getOrder, updateOrderStatus, cancelOrder } from "@/lib/api/orders";
 import { formatNGN } from "@/lib/api/products";
 import { SkeletonTable, SkeletonCard, RefreshIndicator } from "@/components/ui/Skeleton";
@@ -462,6 +462,8 @@ export default function OrdersPage() {
   // React Query — live background revalidation
   const queryParams = activeTab === "all" ? {} : { status: activeTab };
   const { data: orders = [], isLoading, isFetching, refetch } = useOrders(user?.id, queryParams, { refetchInterval: 3000 });
+  const { data: dashboardData } = useDashboardMetrics(user?.id);
+  const metrics = dashboardData?.metrics || dashboardData?.data?.metrics || null;
 
   const handleStatusChange = (orderId, newStatus) => {
     // Invalidate cache so next refetch gets fresh data
@@ -515,9 +517,9 @@ export default function OrdersPage() {
               Collected (Paid)
             </span>
             <div className="text-xl font-bold text-[#00D18F] mt-1 tabular-nums">
-              {formatNGN(paidValueKobo)}
+              {formatNGN(Number(metrics?.paidOrderRevenueKobo ?? paidValueKobo))}
             </div>
-            <span className="text-[10px] text-zinc-600 mt-0.5 block">{paidOrders.length} paid orders</span>
+            <span className="text-[10px] text-zinc-600 mt-0.5 block">{Number(metrics?.paidOrders ?? paidOrders.length)} paid orders (all time)</span>
           </div>
 
           <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.06]">

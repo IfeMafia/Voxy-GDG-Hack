@@ -40,8 +40,8 @@ function KpiStrip({ customers, orders, products, metrics, metricsLoading, orders
   const paidCount = Number(metrics?.paidOrders || 0);
 
   const items = [
-    { label: "Revenue", value: metricsLoading ? null : formatNGN(revenue), sub: `${paidCount} paid`, href: "/business/orders", color: "text-[#00D18F]", loading: metricsLoading },
-    { label: "Orders", value: ordersLoading ? null : (orders || []).length, sub: "total orders", href: "/business/orders", loading: ordersLoading },
+    { label: "Revenue", value: metricsLoading ? null : formatNGN(revenue), sub: `${paidCount} paid orders (all time)`, href: "/business/orders", color: "text-[#00D18F]", loading: metricsLoading },
+    { label: "Orders", value: metricsLoading ? null : Number(metrics?.totalOrders ?? (orders || []).length), sub: "total orders", href: "/business/orders", loading: ordersLoading },
     { label: "Customers", value: custsLoading ? null : (customers || []).length, sub: "total customers", href: "/business/customers", loading: custsLoading },
     { label: "Products", value: prodsLoading ? null : (products || []).length, sub: "in catalogue", href: "/business/products", loading: prodsLoading },
   ];

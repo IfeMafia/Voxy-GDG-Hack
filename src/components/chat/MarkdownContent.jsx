@@ -37,7 +37,7 @@ export default function MarkdownContent({ content, className = "" }) {
             let parsedHref = null;
             try { parsedHref = new URL(href); } catch {}
             const isPaymentLike = /novac|checkout|cashout|payment/i.test(href);
-            const isPayment = parsedHref?.protocol === "https:" && parsedHref.hostname === "checkout.novacpayment.com";
+            const isPayment = parsedHref?.protocol === "https:" && (parsedHref.hostname === "novacpayment.com" || parsedHref.hostname.endsWith(".novacpayment.com"));
             if (isPaymentLike && !isPayment) {
               return <span className="font-medium text-zinc-200">{children}</span>;
             }

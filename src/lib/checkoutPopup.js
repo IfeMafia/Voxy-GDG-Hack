@@ -10,7 +10,7 @@ export function openPaymentPopup(url) {
 
   let parsedUrl;
   try { parsedUrl = new URL(url); } catch { return null; }
-  if (parsedUrl.protocol !== "https:" || parsedUrl.hostname !== "checkout.novacpayment.com") {
+  if (parsedUrl.protocol !== "https:" || !(parsedUrl.hostname === "novacpayment.com" || parsedUrl.hostname.endsWith(".novacpayment.com"))) {
     console.warn("[CheckoutPopup] Blocked untrusted payment URL:", parsedUrl.hostname);
     return null;
   }

@@ -400,9 +400,8 @@ export class ConversationEngine {
         '- When listing products, name at most 3 items and offer to share more if needed.\n' +
         '- Numbers and prices: say them naturally, e.g. \"fifty thousand naira\" not \"\u20a650,000\".\n' +
         '\nVOICE ORDERING RULES (CRITICAL \u2014 tool loop budget is limited, do not waste steps):\n' +
-        '- In a voice call, when the customer states their order, their spoken words ARE their confirmation. Do NOT add a second confirmation round trip.\n' +
-        '- As soon as you know the item(s) + price, IMMEDIATELY call payment_request. Skip order_builder \u2014 it wastes a tool loop and causes timeouts.\n' +
-        '- If you do not have the customer email, use \"guest@voxy.app\" as a placeholder so the call is not blocked.\n' +
+        '- Follow the same sequence as chat: item, delivery address, email, short spoken summary, wait for an explicit yes, only then call payment_request. Skip order_builder.\n' +
+        '- Never use a placeholder email. If email or address is missing, ask for it.\n' +
         '- After payment_request, say: \"Your payment checkout is ready. A Pay Now button will appear on your screen \u2014 tap it to complete your order.\"\n' +
         '- NEVER say \"let me confirm your details\" or \"I will process your order\" without IMMEDIATELY calling payment_request in that SAME turn.'
       : '';
@@ -451,7 +450,14 @@ export class ConversationEngine {
         conversationId,
         grantedPermissions: permissions,
         data: dataGateway,
-        confirmation: null
+        deliveryAddress: session?.deliveryLocation || null,
+        confirmation: (() => {
+          const yes = /^\s*(yes|yeah|yep|confirm(ed)?|proceed|go ahead|pay now|correct|ok(ay)?)\b/i.test(String(message || ''));
+          const prevAssistant = [...history].reverse().find((h) => h.role === 'model' && typeof h.content === 'string');
+          const summaryShown = Boolean(prevAssistant && /(total|summary|confirm)/i.test(prevAssistant.content) && /\u20a6|NGN/i.test(prevAssistant.content));
+          const ready = Boolean(session?.deliveryLocation && session?.customerEmail);
+          return { confirmed: Boolean(yes && summaryShown && ready), summary: 'Show the order summary and wait for an explicit yes after collecting delivery address and email before requesting payment.' };
+        })()
       }
     });
     const responseText = reasoningOutput?.text || "I'll check with our store management and get back to you right away.";

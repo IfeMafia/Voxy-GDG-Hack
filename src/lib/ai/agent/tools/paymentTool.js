@@ -6,9 +6,10 @@ import { ConfirmationRequiredError } from '../errors.js';
  * Falls back to mock checkout URL if NOVAC_MOCK_MODE=true or NOVAC_SECRET_KEY is not configured.
  */
 async function initializeNovacTransaction({ email, amountNaira, reference, callbackUrl, customerName, metadata }) {
-  const publicKey = process.env.NOVAC_PUBLIC_KEY || '';
-  const secretKey = process.env.NOVAC_SECRET_KEY || '';
-  const paymentLinkReference = process.env.NOVAC_PAYMENT_LINK_REFERENCE || '';
+  const cleanEnv = (v) => String(v || '').trim().replace(/^["']|["']$/g, '').trim();
+  const publicKey = cleanEnv(process.env.NOVAC_PUBLIC_KEY);
+  const secretKey = cleanEnv(process.env.NOVAC_SECRET_KEY);
+  const paymentLinkReference = cleanEnv(process.env.NOVAC_PAYMENT_LINK_REFERENCE);
   const isMock =
     process.env.NOVAC_MOCK_MODE === 'true' ||
     (!secretKey && !publicKey) ||
@@ -24,7 +25,9 @@ async function initializeNovacTransaction({ email, amountNaira, reference, callb
     throw new Error('NOVAC_PUBLIC_KEY or NOVAC_PAYMENT_LINK_REFERENCE is not configured.');
   }
 
-  const baseUrl = (process.env.NOVAC_BASE_URL || 'https://api.novacpayment.com').replace(/\/+$/, '');
+  // Tolerate NOVAC_BASE_URL set with a trailing /api/v1 (would double the path).
+  const baseUrl = cleanEnv(process.env.NOVAC_BASE_URL || 'https://api.novacpayment.com')
+    .replace(/\/+$/, '').replace(/\/api\/v1$/i, '');
   const nameParts = (customerName || 'Voxy Customer').trim().split(/\s+/);
   const firstName = nameParts[0] || 'Voxy';
   const lastName = nameParts.slice(1).join(' ') || 'Customer';
@@ -67,9 +70,14 @@ async function initializeNovacTransaction({ email, amountNaira, reference, callb
       if (!response.ok || data?.status === false) {
         const safeBody = responseBody.slice(0, 1500);
         console.error('[PaymentTool] Novac initiate failed', {
-          attempt, status: response.status, body: safeBody,
+          attempt, status: response.status, endpoint, body: safeBody,
+          config: { hasPublicKey: Boolean(publicKey), hasSecretKey: Boolean(secretKey),
+            hasPaymentLinkReference: Boolean(paymentLinkReference),
+            keyMode: /test/i.test(authKey) ? 'test' : 'live-or-unknown', baseUrl },
         });
-        throw new Error(data?.message || `Novac API error (HTTP ${response.status})`);
+        const err = new Error(data?.message || `Novac API error (HTTP ${response.status})`);
+        err.status = response.status;
+        throw err;
       }
 
       const resData = data?.data || data;
@@ -85,7 +93,7 @@ async function initializeNovacTransaction({ email, amountNaira, reference, callb
       try { parsedUrl = new URL(redirectUrl); } catch {
         throw new Error('Novac returned an invalid checkout URL.');
       }
-      if (parsedUrl.protocol !== 'https:' || parsedUrl.hostname !== 'checkout.novacpayment.com') {
+      if (parsedUrl.protocol !== 'https:' || !(parsedUrl.hostname === 'novacpayment.com' || parsedUrl.hostname.endsWith('.novacpayment.com'))) {
         console.error('[PaymentTool] Rejected Novac checkout URL with unexpected host', {
           attempt, host: parsedUrl.hostname,
         });
@@ -99,7 +107,9 @@ async function initializeNovacTransaction({ email, amountNaira, reference, callb
       };
     } catch (err) {
       lastError = err;
-      if (attempt === 2) break;
+      // Never retry a 4xx with the same transactionReference: Novac rejects
+      // duplicate references, so a retry only masks the real error.
+      if (attempt === 2 || (err?.status >= 400 && err?.status < 500)) break;
       console.warn('[PaymentTool] Retrying Novac initiation once after failure:', err?.message);
     }
   }
@@ -124,13 +134,14 @@ export const paymentTool = {
   parameters: [
     { name: 'orderId',       type: 'string', required: false, description: 'Draft order ID if already created.' },
     { name: 'amount',        type: 'number', required: true,  description: 'Total amount in Naira (₦) — e.g. 4500 for ₦4,500.' },
-    { name: 'customerEmail', type: 'string', required: false, description: 'Customer email for Novac receipt.' },
+    { name: 'customerEmail', type: 'string', required: true, description: 'Real customer email, collected before payment.' },
+    { name: 'deliveryAddress', type: 'string', required: true, description: 'Delivery address, collected before payment.' },
     { name: 'items',         type: 'array',  required: false, description: 'Confirmed items: [{ productId, name, quantity, unitPrice }]' },
   ],
 
   async execute(args = {}, context = {}) {
     // GUARDRAIL: customer must have confirmed (PRD §4.2)
-    if (context?.confirmation?.confirmed === false) {
+    if (context?.confirmation?.confirmed !== true) {
       throw new ConfirmationRequiredError(
         context?.confirmation?.summary ??
           `Payment of ₦${args?.amount ?? '?'} must be explicitly confirmed by the customer first.`,
@@ -144,8 +155,12 @@ export const paymentTool = {
     if (!businessId) {
       throw new Error('Cannot request payment without a verified business context.');
     }
-    if (!customerEmail) {
-      throw new Error('Customer email is required to create a payment record.');
+    if (!customerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail) || /@(voxy\.app)$/i.test(customerEmail)) {
+      throw new Error('Customer email is required before payment. Ask for a real email address first.');
+    }
+    const deliveryAddress = args?.deliveryAddress || context?.deliveryAddress || context?.deliveryLocation;
+    if (!deliveryAddress || String(deliveryAddress).trim().length < 3) {
+      throw new Error('Delivery address is required before payment. Ask for the delivery address first.');
     }
     if (!Number.isFinite(amountNaira) || amountNaira <= 0) {
       throw new Error('Payment amount must be greater than ₦0.');
@@ -249,7 +264,7 @@ export const paymentTool = {
         amountKobo,
         currency: 'NGN',
         status: 'PENDING',
-        metadata: { customerEmail },
+        metadata: { customerEmail, deliveryAddress },
       },
     });
 
@@ -272,7 +287,7 @@ export const paymentTool = {
       reference,
       callbackUrl,
       customerName: context?.customerName || 'Customer',
-      metadata: { orderId, businessId, customerEmail },
+      metadata: { orderId, businessId, customerEmail, deliveryAddress },
     });
 
     if (prisma?.payment?.update && novacResult.reference && novacResult.reference !== reference) {

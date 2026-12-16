@@ -47,10 +47,12 @@ export interface NovacVerifyResult {
 }
 
 function getNovacConfig() {
-  const secretKey = process.env.NOVAC_SECRET_KEY || '';
-  const publicKey = process.env.NOVAC_PUBLIC_KEY || '';
-  const baseUrl = (process.env.NOVAC_BASE_URL || DEFAULT_NOVAC_BASE_URL).replace(/\/$/, '');
-  const paymentLinkReference = process.env.NOVAC_PAYMENT_LINK_REFERENCE || '';
+  const cleanEnv = (v?: string) => String(v || '').trim().replace(/^["']|["']$/g, '').trim();
+  const secretKey = cleanEnv(process.env.NOVAC_SECRET_KEY);
+  const publicKey = cleanEnv(process.env.NOVAC_PUBLIC_KEY);
+  const baseUrl = cleanEnv(process.env.NOVAC_BASE_URL || DEFAULT_NOVAC_BASE_URL)
+    .replace(/\/+$/, '').replace(/\/api\/v1$/i, '');
+  const paymentLinkReference = cleanEnv(process.env.NOVAC_PAYMENT_LINK_REFERENCE);
   const allowedWebhookIp = process.env.NOVAC_WEBHOOK_ALLOWED_IP || '';
   const webhookSecret = process.env.NOVAC_WEBHOOK_SECRET || '';
 
@@ -119,6 +121,7 @@ async function novacRequest<T>(endpoint: string, options: RequestInit = {}): Pro
   }));
 
   if (!response.ok || json?.status === false) {
+    console.error('[Novac] request failed', { endpoint, status: response.status, body: JSON.stringify(json).slice(0, 1500) });
     throw new Error(json?.message || `Novac API error (HTTP ${response.status})`);
   }
 

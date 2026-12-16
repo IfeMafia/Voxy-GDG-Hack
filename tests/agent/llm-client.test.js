@@ -40,10 +40,12 @@ async function runTests() {
   );
   console.log('  [Tool Invocation]: payment_request({ orderId: "ord_123", amount: 5000 })');
   console.log('  [Seam Result]:', JSON.stringify(execResult, null, 2));
-  assert.strictEqual(execResult.ok, true);
+  // Payment must not fire before email + delivery address are collected,
+  // even when confirmation is present.
+  assert.strictEqual(execResult.ok, false);
   assert.strictEqual(execResult.toolName, 'payment_request');
-  assert.ok(execResult.data?.authorizationUrl?.includes('paystack') || execResult.data?.authorizationUrl?.includes('/pay/'));
-  console.log('✅ Test 2 passed: Successfully initialized Paystack transaction link\n');
+  assert.ok(/email is required before payment/i.test(execResult.error));
+  console.log('✅ Test 2 passed: payment blocked until email/address collected\n');
 
   // Test 3: executeToolCall with missing permission (PermissionDeniedError)
   console.log('------------------------------------------------------------');
